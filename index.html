@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SPWC Weekly Shift + Bonus Tracker</title>
+  <style>
+    body{margin:0;font-family:Arial;background:#0b1020;color:#e9efff}
+    header{padding:16px;border-bottom:1px solid #222}
+    .container{max-width:1100px;margin:auto;padding:16px}
+    .card{background:#141b2d;border-radius:12px;padding:16px;margin-bottom:16px}
+    h2,h3{margin-top:0}
+    label{display:block;margin-top:10px;font-size:13px;color:#9fb0d0}
+    input,textarea{
+      width:100%;padding:8px;margin-top:4px;border-radius:8px;
+      border:1px solid #333;background:#0b1020;color:#fff
+    }
+    textarea{min-height:60px}
+    button{margin-top:14px;padding:10px 16px;border-radius:10px;border:none;font-weight:bold;cursor:pointer}
+    .primary{background:#0b5cff;color:white}
+    .ghost{background:#1e293b;color:white}
+    .danger{background:#b91c1c;color:white}
+    .small{font-size:12px;color:#9fb0d0}
+    .good{color:#22c55e}
+    .bad{color:#ef4444}
+    table{width:100%;border-collapse:collapse;margin-top:10px}
+    th,td{border-bottom:1px solid #333;padding:8px;font-size:12px}
+    .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    @media(max-width:720px){ .row{grid-template-columns:1fr} }
+    .pill{display:inline-block;padding:6px 10px;border-radius:999px;background:#0b1020;border:1px solid #2a3347;font-size:12px}
+  </style>
+</head>
+
+<body>
+<header>
+  <div class="container">
+    <img src="logo.png" style="height:40px;margin-bottom:8px" onerror="this.style.display='none'">
+    <h2>SPWC Weekly Shift + Bonus Tracker</h2>
+    <p class="small">
+      Fixed 14-day cycles (Wed → Tue). You enter <b>one line per week</b>:
+      <b>Revenue</b> + <b>Total paid hours</b>.
+      Missing weeks auto-count as <b>No Work</b>.
+    </p>
+  </div>
+</header>
+
+<div class="container">
+
+  <div class="card">
+    <h3>Weekly Entry (simple)</h3>
+
+    <div class="small">
+      <span class="pill">Week runs Wed → Tue</span>
+      <span class="pill">Bonus gate: &gt; $2,500 ex GST</span>
+      <span class="pill">Efficiency min: ≥ $93/hr</span>
+      <span class="pill">Any callback kills cycle</span>
+    </div>
+
+    <label>Pick any date in the week</label>
+    <input type="date" id="pickDate">
+    <div id="weekInfo" class="small" style="margin-top:8px"></div>
+    <div id="lockMsg" class="small"></div>
+
+    <div class="row" style="margin-top:10px">
+      <div>
+        <label>Week Revenue (inc GST)</label>
+        <input type="number" id="revInc" step="0.01" min="0" placeholder="e.g. 3850">
+      </div>
+      <div>
+        <label>Total paid hours for the week</label>
+        <input type="number" id="hrs" step="0.25" min="0" placeholder="e.g. 34">
+      </div>
+    </div>
+
+    <label style="margin-top:12px;">
+      <input type="checkbox" id="callback">
+      Callback / complaint / rework occurred this week (kills bonus for cycle)
+    </label>
+
+    <label>Notes</label>
+    <textarea id="notes" placeholder="Optional notes"></textarea>
+
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <button class="primary" id="saveBtn">Save / Update Week</button>
+      <button class="ghost" id="exportBtn">Export cycle CSV</button>
+      <button class="danger" id="resetBtn">Reset device data</button>
+    </div>
+
+    <p class="small" style="margin-top:12px">
+      Past weeks are <b>locked</b>. This week and future weeks can be edited/updated.
+    </p>
+  </div>
+
+  <div class="card">
+    <h3>Current Cycle Summary (2 weeks)</h3>
+    <div id="cycleInfo" class="small"></div>
+
+    <p><b>Revenue (inc GST):</b> <span id="cRev">$0</span></p>
+    <p><b>Paid hours:</b> <span id="cHrs">0</span></p>
+    <p><b>Efficiency:</b> <span id="cEff">$0/hr</span></p>
+    <p><b>Bonus status:</b> <span id="cBonus">NOT ELIGIBLE</span></p>
+    <p><b>Bonus (lead):</b> <span id="cLead">$0</span></p>
+
+    <p class="small">
+      Gates: Revenue must exceed <b>$2,500 ex GST</b> AND efficiency must be <b>≥ $93/hr</b> AND <b>no callbacks</b>.
+    </p>
+  </div>
+
+  <div class="card">
+    <h3>Saved Weeks (this cycle)</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Week</th>
+          <th>Revenue (inc)</th>
+          <th>Hours</th>
+          <th>Efficiency</th>
+          <th>Callback</th>
+        </tr>
+      </thead>
+      <tbody id="weeksTbl">
+        <tr><td colspan="5" class="small">No entries yet</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+</div>
+
+<script>
+/* =========================
+   SIMPLE WEEKLY TRACKER
+   - Weeks are Wed → Tue
+   - 14-day cycle = 2 weeks
+   - User enters: rev inc GST + total paid hours per week
+   ========================= */
+
+// ===== Locked rules =====
+const ANCHOR_ISO = "2026-01-21"; // Wed (locked anchor)
+const GST_DIV = 1.10;
+
+// BONUS GATES (your new rules)
+const THRESH_REV_EX = 2500;  // trigger bonus at > $2500 ex GST
+const THRESH_EFF = 93;       // minimum $93/hr efficiency
+
+// Pool logic (kept from your model, simplified to ONE bonus payout)
+const OWNER_PCT  = 0.20;
+const BUFFER_PCT = 0.15;
+const BONUS_PCT  = 0.10;
+
+// Storage
+const STORAGE_KEY = "spwc_weeks_v1";
+const $ = id => document.getElementById(id);
+
+// ===== Date utils (safe on Android) =====
+function parseISODateLocal(isoStr){
+  const [y,m,d] = isoStr.split("-").map(Number);
+  const dt = new Date(y, m-1, d);
+  dt.setHours(0,0,0,0);
+  return dt;
+}
+function isoDate(dt){
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth()+1).padStart(2,"0");
+  const d = String(dt.getDate()).padStart(2,"0");
+  return `${y}-${m}-${d}`;
+}
+function money(n){ return "$" + Number(n||0).toFixed(2); }
+
+// ===== Week definition: Wed → Tue =====
+function weekStartFromDateISO(dateISO){
+  const dt = parseISODateLocal(dateISO);
+  // JS: 0 Sun ... 3 Wed ... 6 Sat
+  const day = dt.getDay();
+  // how many days back to Wednesday (3)
+  const diff = (day - 3 + 7) % 7;
+  dt.setDate(dt.getDate() - diff);
+  return dt; // Wed
+}
+function weekRangeFromStart(startDt){
+  const end = new Date(startDt.getTime());
+  end.setDate(end.getDate() + 6); // Tue
+  end.setHours(0,0,0,0);
+  return { start: startDt, end };
+}
+function isPastWeek(weekStartISO){
+  const start = parseISODateLocal(weekStartISO);
+  const end = new Date(start.getTime());
+  end.setDate(end.getDate() + 6);
+  end.setHours(0,0,0,0);
+
+  const today = new Date(); today.setHours(0,0,0,0);
+  return end < today; // if week ended before today, lock
+}
+
+// ===== Cycle math (14-day cycles anchored) =====
+function currentCycleIndex(){
+  const a = parseISODateLocal(ANCHOR_ISO);
+  const t = new Date(); t.setHours(0,0,0,0);
+  const diffDays = Math.floor((t - a) / 86400000);
+  return diffDays < 0 ? 0 : Math.floor(diffDays / 14);
+}
+function cycleRange(idx){
+  const a = parseISODateLocal(ANCHOR_ISO);
+  const start = new Date(a.getTime() + idx * 14 * 86400000);
+  const end   = new Date(start.getTime() + 13 * 86400000);
+  start.setHours(0,0,0,0); end.setHours(0,0,0,0);
+  return {start, end};
+}
+function cycleWeekStarts(range){
+  // two weeks: [cycle start] and [cycle start + 7 days]
+  const w1 = new Date(range.start.getTime());
+  const w2 = new Date(range.start.getTime()); w2.setDate(w2.getDate()+7);
+  w1.setHours(0,0,0,0); w2.setHours(0,0,0,0);
+  return [isoDate(w1), isoDate(w2)];
+}
+
+// ===== Storage load =====
+let weeks = [];
+try { weeks = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); }
+catch(e){ weeks = []; }
+
+// Record shape:
+// { weekStartISO, revInc, hrs, callback, notes, savedAt }
+
+// ===== UI helpers =====
+function getSelectedWeekStartISO(){
+  const pick = $("pickDate").value;
+  if(!pick) return null;
+  return isoDate(weekStartFromDateISO(pick));
+}
+function updateWeekHeader(){
+  const pick = $("pickDate").value;
+  if(!pick){
+    $("weekInfo").textContent = "";
+    $("lockMsg").textContent = "";
+    return;
+  }
+  const ws = weekStartFromDateISO(pick);
+  const {start, end} = weekRangeFromStart(ws);
+  $("weekInfo").textContent = `Week: ${isoDate(start)} → ${isoDate(end)}`;
+}
+
+function applyLockAndPopulate(){
+  updateWeekHeader();
+
+  const weekStartISO = getSelectedWeekStartISO();
+  if(!weekStartISO) return;
+
+  const rec = weeks.find(x => x.weekStartISO === weekStartISO);
+  const locked = isPastWeek(weekStartISO);
+
+  $("lockMsg").textContent = locked
+    ? "LOCKED (past week)"
+    : (rec ? "Editable (saved — can be updated)" : "Editable (new week)");
+  $("lockMsg").className = "small " + (locked ? "bad" : "good");
+
+  ["revInc","hrs","callback","notes","saveBtn"].forEach(id => { $(id).disabled = locked; });
+
+  if(rec){
+    $("revInc").value = rec.revInc;
+    $("hrs").value = rec.hrs;
+    $("callback").checked = !!rec.callback;
+    $("notes").value = rec.notes || "";
+  }else{
+    $("revInc").value = "";
+    $("hrs").value = "";
+    $("callback").checked = false;
+    $("notes").value = "";
+  }
+}
+
+function saveWeek(){
+  const weekStartISO = getSelectedWeekStartISO();
+  if(!weekStartISO) return alert("Pick a date first.");
+  if(isPastWeek(weekStartISO)) return alert("Past weeks are locked and cannot be edited.");
+
+  const revInc = Number($("revInc").value || 0);
+  const hrs    = Number($("hrs").value || 0);
+  const cb     = $("callback").checked;
+  const notes  = $("notes").value || "";
+
+  if(revInc > 0 && hrs <= 0) return alert("If revenue is entered, hours must be > 0.");
+  if(hrs > 0 && revInc < 0) return alert("Revenue can't be negative.");
+
+  const newRec = { weekStartISO, revInc, hrs, callback: !!cb, notes, savedAt: Date.now() };
+  const idx = weeks.findIndex(x => x.weekStartISO === weekStartISO);
+  if(idx >= 0) weeks[idx] = newRec;
+  else weeks.push(newRec);
+
+  weeks.sort((a,b)=>a.weekStartISO.localeCompare(b.weekStartISO));
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(weeks));
+  render();
+}
+
+// ===== Summary + render =====
+function render(){
+  // default pickDate = today
+  if(!$("pickDate").value){
+    const t = new Date(); t.setHours(0,0,0,0);
+    $("pickDate").value = isoDate(t);
+  }
+
+  applyLockAndPopulate();
+
+  // Current cycle
+  const cidx = currentCycleIndex();
+  const cr = cycleRange(cidx);
+  $("cycleInfo").textContent = `Cycle: ${isoDate(cr.start)} → ${isoDate(cr.end)}`;
+
+  const wStarts = cycleWeekStarts(cr);
+  const map = new Map(weeks.map(w => [w.weekStartISO, w]));
+
+  let revIncTotal = 0;
+  let hrsTotal = 0;
+  let cbAny = false;
+
+  const tbody = $("weeksTbl");
+  tbody.innerHTML = "";
+
+  for(const wsISO of wStarts){
+    const start = parseISODateLocal(wsISO);
+    const {end} = weekRangeFromStart(start);
+
+    const rec = map.get(wsISO) || { weekStartISO: wsISO, revInc: 0, hrs: 0, callback: false, notes: "" };
+    const rev = Number(rec.revInc || 0);
+    const hrs = Number(rec.hrs || 0);
+
+    revIncTotal += rev;
+    hrsTotal += hrs;
+    if(rec.callback) cbAny = true;
+
+    const effW = hrs > 0 ? (rev / hrs) : 0;
+
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${wsISO} → ${isoDate(end)}</td>
+      <td>${money(rev)}</td>
+      <td>${hrs ? hrs.toFixed(2) : ""}</td>
+      <td>${hrs ? (money(effW) + "/hr") : ""}</td>
+      <td>${rec.callback ? "Yes" : "No"}</td>
+    `;
+    tbody.appendChild(tr);
+  }
+
+  const eff = hrsTotal > 0 ? (revIncTotal / hrsTotal) : 0;
+  const revEx = revIncTotal / GST_DIV;
+
+  $("cRev").textContent = money(revIncTotal);
+  $("cHrs").textContent = hrsTotal.toFixed(2);
+  $("cEff").textContent = money(eff) + "/hr";
+
+  const eligible = (revEx > THRESH_REV_EX) && (eff >= THRESH_EFF) && (!cbAny);
+  $("cBonus").textContent = eligible ? "ELIGIBLE" : "NOT ELIGIBLE";
+
+  if(eligible){
+    const owner = OWNER_PCT * revEx;
+    const buffer = BUFFER_PCT * revEx;
+    const adjusted = Math.max(0, revEx - owner - buffer);
+    const pool = BONUS_PCT * adjusted;
+    $("cLead").textContent = money(pool);
+  }else{
+    $("cLead").textContent = "$0.00";
+  }
+}
+
+// ===== CSV Export (cycle) =====
+function exportCSV(){
+  const cidx = currentCycleIndex();
+  const cr = cycleRange(cidx);
+  const wStarts = cycleWeekStarts(cr);
+  const map = new Map(weeks.map(w => [w.weekStartISO, w]));
+
+  let revIncTotal = 0, hrsTotal = 0, cbAny = false;
+
+  for(const wsISO of wStarts){
+    const r = map.get(wsISO) || { revInc:0, hrs:0, callback:false };
+    revIncTotal += Number(r.revInc||0);
+    hrsTotal += Number(r.hrs||0);
+    if(r.callback) cbAny = true;
+  }
+
+  const eff = hrsTotal > 0 ? (revIncTotal / hrsTotal) : 0;
+  const revEx = revIncTotal / GST_DIV;
+  const eligible = (revEx > THRESH_REV_EX) && (eff >= THRESH_EFF) && (!cbAny);
+
+  let pool = 0;
+  if(eligible){
+    const owner = OWNER_PCT * revEx;
+    const buffer = BUFFER_PCT * revEx;
+    const adjusted = Math.max(0, revEx - owner - buffer);
+    pool = BONUS_PCT * adjusted;
+  }
+
+  const lines = [];
+  lines.push([
+    "cycle_start","cycle_end","eligible",
+    "rev_inc_gst_total","rev_ex_gst_total",
+    "paid_hours_total","efficiency_inc_gst_per_hour",
+    "callback_any","bonus_lead"
+  ].join(","));
+
+  lines.push([
+    isoDate(cr.start), isoDate(cr.end), eligible ? "YES" : "NO",
+    revIncTotal.toFixed(2), revEx.toFixed(2),
+    hrsTotal.toFixed(2), eff.toFixed(2),
+    cbAny ? "YES" : "NO",
+    pool.toFixed(2)
+  ].join(","));
+
+  lines.push("");
+  lines.push(["week_start","week_end","rev_inc_gst","hours","efficiency","callback","notes"].join(","));
+
+  for(const wsISO of wStarts){
+    const start = parseISODateLocal(wsISO);
+    const {end} = weekRangeFromStart(start);
+    const r = map.get(wsISO) || { revInc:0, hrs:0, callback:false, notes:"" };
+
+    const rev = Number(r.revInc||0);
+    const hrs = Number(r.hrs||0);
+    const effW = hrs > 0 ? (rev / hrs) : 0;
+    const notes = (r.notes||"").replaceAll('"','""');
+
+    lines.push([
+      wsISO,
+      isoDate(end),
+      rev.toFixed(2),
+      hrs.toFixed(2),
+      effW.toFixed(2),
+      r.callback ? "Y" : "N",
+      `"${notes}"`
+    ].join(","));
+  }
+
+  const blob = new Blob([lines.join("\n")], {type:"text/csv;charset=utf-8"});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `spwc_cycle_${isoDate(cr.start)}_to_${isoDate(cr.end)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+// ===== Reset =====
+function resetData(){
+  if(!confirm("Delete all saved weeks on THIS device?")) return;
+  localStorage.removeItem(STORAGE_KEY);
+  weeks = [];
+  render();
+}
+
+// ===== Wire up =====
+$("saveBtn").addEventListener("click", saveWeek);
+$("pickDate").addEventListener("change", applyLockAndPopulate);
+$("exportBtn").addEventListener("click", exportCSV);
+$("resetBtn").addEventListener("click", resetData);
+
+render();
+</script>
+</body>
+</html>
